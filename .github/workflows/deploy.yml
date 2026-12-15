@@ -135,4 +135,5 @@ jobs:
           chk cache/ 403
           chk assets/archivos/ 403
           chk .user.ini 403
+          chk apple-touch-icon.png 200
           exit $FALLA
