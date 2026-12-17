@@ -60,6 +60,117 @@ function db(): PDO {
 // ── Sesión ──────────────────────────────────────────────────
 function session_start_safe(): void {
     if (session_status() === PHP_SESSION_NONE) session_start();
+    // Sin sesión pero con «recordar este dispositivo»: entra solo
+    if (empty($_SESSION['user_id']) && !empty($_COOKIE[RECORDAR_COOKIE])) recordar_login();
+}
+
+// ── Recordar este dispositivo ───────────────────────────────
+// Token por dispositivo: cookie "selector:validador" (HttpOnly, Secure, SameSite=Lax).
+// En la base solo se guarda el hash del validador, así una copia de la base no sirve para entrar.
+const RECORDAR_COOKIE = 'panaro_recordar';
+const RECORDAR_DIAS   = 180;
+
+function recordar_tabla(): void {
+    static $ok = false;
+    if ($ok) return;
+    db()->exec("CREATE TABLE IF NOT EXISTS sesiones_recordadas (
+        id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        usuario_id  INT UNSIGNED NOT NULL,
+        selector    CHAR(24) NOT NULL UNIQUE,
+        validador   CHAR(64) NOT NULL,
+        dispositivo VARCHAR(120) NULL,
+        creado      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        ultimo_uso  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        vence       DATETIME NOT NULL,
+        KEY idx_rec_usuario (usuario_id)
+    ) DEFAULT CHARSET=utf8mb4");
+    $ok = true;
+}
+
+function recordar_set_cookie(string $valor, int $expira): void {
+    setcookie(RECORDAR_COOKIE, $valor, [
+        'expires'  => $expira,
+        'path'     => '/',
+        'secure'   => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+}
+
+function nombre_dispositivo(string $ua): string {
+    $so = preg_match('/iPhone/i', $ua) ? 'iPhone' : (preg_match('/iPad/i', $ua) ? 'iPad'
+        : (preg_match('/Android/i', $ua) ? 'Android' : (preg_match('/Windows/i', $ua) ? 'Windows'
+        : (preg_match('/Macintosh|Mac OS/i', $ua) ? 'Mac' : (preg_match('/Linux/i', $ua) ? 'Linux' : 'Dispositivo')))));
+    $nav = preg_match('/Edg\//', $ua) ? 'Edge' : (preg_match('/CriOS|Chrome\//', $ua) ? 'Chrome'
+        : (preg_match('/FxiOS|Firefox\//', $ua) ? 'Firefox' : (preg_match('/Safari\//', $ua) ? 'Safari' : '')));
+    return trim("$so $nav");
+}
+
+// Crea el token para el usuario que acaba de entrar
+function recordar_dispositivo(int $uid): void {
+    try {
+        recordar_tabla();
+        $sel = bin2hex(random_bytes(12));
+        $val = bin2hex(random_bytes(32));
+        $exp = time() + RECORDAR_DIAS * 86400;
+        db()->prepare('INSERT INTO sesiones_recordadas (usuario_id, selector, validador, dispositivo, vence) VALUES (?, ?, ?, ?, FROM_UNIXTIME(?))')
+           ->execute([$uid, $sel, hash('sha256', $val), nombre_dispositivo($_SERVER['HTTP_USER_AGENT'] ?? ''), $exp]);
+        recordar_set_cookie("$sel:$val", $exp);
+    } catch (Throwable $e) { /* si falla, simplemente no se recuerda */ }
+}
+
+// Entra con la cookie; si no es válida la borra
+function recordar_login(): bool {
+    $partes = explode(':', (string)$_COOKIE[RECORDAR_COOKIE], 2);
+    if (count($partes) !== 2 || !ctype_xdigit($partes[0]) || !ctype_xdigit($partes[1])) { recordar_olvidar(); return false; }
+    [$sel, $val] = $partes;
+    try {
+        recordar_tabla();
+        $st = db()->prepare('SELECT r.*, u.activo, u.es_admin FROM sesiones_recordadas r JOIN usuarios u ON u.id = r.usuario_id
+                             WHERE r.selector = ? AND r.vence > NOW() LIMIT 1');
+        $st->execute([$sel]);
+        $r = $st->fetch();
+        if (!$r || !hash_equals($r['validador'], hash('sha256', $val)) || !$r['activo']) { recordar_olvidar(); return false; }
+        session_regenerate_id(true);
+        $_SESSION['user_id']  = (int)$r['usuario_id'];
+        $_SESSION['is_admin'] = (bool)$r['es_admin'];
+        // Cada uso extiende el plazo: mientras se use, no vence
+        $exp = time() + RECORDAR_DIAS * 86400;
+        db()->prepare('UPDATE sesiones_recordadas SET ultimo_uso = NOW(), vence = FROM_UNIXTIME(?) WHERE id = ?')->execute([$exp, $r['id']]);
+        recordar_set_cookie("$sel:$val", $exp);
+        return refrescar_sesion();
+    } catch (Throwable $e) { return false; }
+}
+
+// Olvida este dispositivo (cerrar sesión)
+function recordar_olvidar(): void {
+    if (!empty($_COOKIE[RECORDAR_COOKIE])) {
+        $sel = explode(':', (string)$_COOKIE[RECORDAR_COOKIE])[0];
+        try { recordar_tabla(); db()->prepare('DELETE FROM sesiones_recordadas WHERE selector = ?')->execute([$sel]); } catch (Throwable $e) {}
+    }
+    recordar_set_cookie('', time() - 3600);
+    unset($_COOKIE[RECORDAR_COOKIE]);
+}
+
+// Olvida todos los dispositivos de un usuario (menos este, si se pide)
+function recordar_olvidar_todos(int $uid, bool $menos_este = false): int {
+    try {
+        recordar_tabla();
+        $sel = $menos_este && !empty($_COOKIE[RECORDAR_COOKIE]) ? explode(':', (string)$_COOKIE[RECORDAR_COOKIE])[0] : '';
+        $st = db()->prepare('DELETE FROM sesiones_recordadas WHERE usuario_id = ? AND selector <> ?');
+        $st->execute([$uid, $sel]);
+        return $st->rowCount();
+    } catch (Throwable $e) { return 0; }
+}
+
+function dispositivos_recordados(int $uid): array {
+    try {
+        recordar_tabla();
+        db()->exec('DELETE FROM sesiones_recordadas WHERE vence < NOW()');
+        $st = db()->prepare('SELECT selector, dispositivo, creado, ultimo_uso FROM sesiones_recordadas WHERE usuario_id = ? ORDER BY ultimo_uso DESC');
+        $st->execute([$uid]);
+        return $st->fetchAll();
+    } catch (Throwable $e) { return []; }
 }
 
 // Refresca los datos del usuario desde la base en cada página.

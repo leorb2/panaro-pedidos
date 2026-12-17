@@ -146,7 +146,8 @@ if ($action === 'editar_usuario') {
                 } else {
                     db()->prepare('UPDATE usuarios SET lista_id=?,nombre=?,whatsapp=?,direccion=?,password=? WHERE id=?')
                        ->execute([$lista_id,$nom,$wa,$dir,password_hash($new_pass,PASSWORD_DEFAULT),$uid]);
-                    $flash_ok = 'Usuario y contraseña actualizados.';
+                    recordar_olvidar_todos($uid);
+                    $flash_ok = 'Usuario y contraseña actualizados. Se cerró su sesión en todos sus dispositivos.';
                 }
             } else {
                 db()->prepare('UPDATE usuarios SET lista_id=?,nombre=?,whatsapp=?,direccion=? WHERE id=?')
@@ -214,6 +215,8 @@ if ($action === 'editar_usuario') {
     if ($action === 'toggle_usuario') {
         db()->prepare('UPDATE usuarios SET activo=1-activo WHERE id=? AND es_admin=0')
            ->execute([(int)$_POST['uid']]);
+        $act = db()->prepare('SELECT activo FROM usuarios WHERE id=?'); $act->execute([(int)$_POST['uid']]);
+        if (!(int)$act->fetchColumn()) recordar_olvidar_todos((int)$_POST['uid']);   // desactivado: se cierra en todos sus dispositivos
         $flash_ok = 'Usuario actualizado.';
         $seccion  = 'usuarios';
     }

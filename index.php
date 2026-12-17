@@ -32,6 +32,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'whatsapp'  => $u['whatsapp'],
                 'es_admin'  => (bool)$u['es_admin'],
             ];
+            session_regenerate_id(true);
+            if (!empty($_POST['recordar'])) recordar_dispositivo((int)$u['id']);
             header('Location: ' . ($u['es_admin'] ? 'admin.php' : 'pedido.php'));
             exit;
         } else {
@@ -79,6 +81,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <input class="form-control" type="password" id="password" name="password"
                placeholder="••••••••" required>
       </div>
+      <label style="display:flex;align-items:center;gap:.5rem;font-size:.86rem;margin:.2rem 0 1rem;cursor:pointer">
+        <input type="checkbox" name="recordar" value="1" <?= isset($_POST['email']) && empty($_POST['recordar']) ? '' : 'checked' ?> style="width:17px;height:17px;accent-color:#e30613">
+        Mantener la sesión iniciada en este dispositivo
+      </label>
       <button type="submit" class="btn-primary">Ingresar →</button>
     </form>
   </div>

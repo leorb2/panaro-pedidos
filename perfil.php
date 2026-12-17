@@ -32,12 +32,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } else {
                 db()->prepare('UPDATE usuarios SET password=? WHERE id=?')
                    ->execute([password_hash($pass_nueva, PASSWORD_DEFAULT), $u['id']]);
-                $flash_ok = '✅ Contraseña actualizada correctamente.';
+                $n = recordar_olvidar_todos((int)$u['id'], true);
+                $flash_ok = '✅ Contraseña actualizada correctamente.' . ($n ? " Se cerró la sesión en $n dispositivo" . ($n > 1 ? 's' : '') . ' más.' : '');
             }
         }
     }
 
+    if ($action === 'olvidar_dispositivos') {
+        $n = recordar_olvidar_todos((int)$u['id'], true);
+        $flash_ok = $n ? "Se cerró la sesión en $n dispositivo" . ($n > 1 ? 's' : '') . '.' : 'No había otros dispositivos.';
+    }
 }
+$mis_disp = dispositivos_recordados((int)$u['id']);
+$sel_act  = !empty($_COOKIE[RECORDAR_COOKIE]) ? explode(':', (string)$_COOKIE[RECORDAR_COOKIE])[0] : '';
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -118,6 +125,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <h3 style="font-family:'Bebas Neue',sans-serif;font-size:1.4rem;margin-bottom:.6rem">Datos y direcciones</h3>
     <p style="font-size:.85rem;color:var(--gris-4);margin-bottom:1rem;line-height:1.5">Tus datos de facturación, contactos, personas autorizadas a retirar y la libreta de direcciones de entrega.</p>
     <a href="mis_datos.php" class="btn-enviar" style="max-width:220px;font-size:1rem;padding:.7rem;display:block;text-align:center;text-decoration:none">Ver mis datos</a>
+  </div>
+
+  <!-- Dispositivos recordados -->
+  <div class="perfil-card">
+    <h3 style="font-family:'Bebas Neue',sans-serif;font-size:1.4rem;margin-bottom:.6rem">Dispositivos con sesión iniciada</h3>
+    <?php if ($mis_disp): ?>
+      <ul style="list-style:none;padding:0;margin:0 0 1rem;font-size:.86rem">
+        <?php foreach ($mis_disp as $d): ?>
+          <li style="padding:.45rem 0;border-bottom:1px solid #eee;display:flex;justify-content:space-between;gap:1rem">
+            <span><strong><?= escape($d['dispositivo'] ?: 'Dispositivo') ?></strong><?= $d['selector'] === $sel_act ? ' <span style="color:#16a34a;font-size:.75rem">(este)</span>' : '' ?></span>
+            <span style="color:var(--gris-4);font-size:.78rem">último uso <?= date('d/m/Y', strtotime($d['ultimo_uso'])) ?></span>
+          </li>
+        <?php endforeach; ?>
+      </ul>
+      <?php if (count($mis_disp) > 1 || ($mis_disp && $mis_disp[0]['selector'] !== $sel_act)): ?>
+      <form method="post" onsubmit="return confirm('¿Cerrar la sesión en todos los otros dispositivos?')">
+        <input type="hidden" name="action" value="olvidar_dispositivos">
+        <button type="submit" class="btn-sm" style="background:var(--gris-2);color:var(--negro)">Cerrar sesión en los otros dispositivos</button>
+      </form>
+      <?php endif; ?>
+    <?php else: ?>
+      <p style="font-size:.85rem;color:var(--gris-4);margin:0">Ninguno. Al ingresar, marcá «Mantener la sesión iniciada» para no tener que escribir la contraseña cada vez.</p>
+    <?php endif; ?>
+    <p style="font-size:.78rem;color:var(--gris-4);margin:.8rem 0 0">Con «Salir» se cierra la sesión solo en el dispositivo que estás usando.</p>
   </div>
 
   <!-- Cambio de contraseña -->
